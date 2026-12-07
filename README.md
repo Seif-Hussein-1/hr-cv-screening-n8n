@@ -1,3 +1,5 @@
+![n8n workflow canvas: Gmail trigger, CV PDF and national ID extraction, LLM scoring, Google Sheets logging, and the accept or reject reply](assets/workflow-cover.png)
+
 # HR CV Screening — n8n Workflow
 
 An n8n workflow that screens job applications end to end. It reads the CV and the Egyptian national ID attached to each application email, scores the candidate against the role with an LLM, logs the result to Google Sheets, and sends the accept or reject reply, with nobody opening the inbox.
