@@ -1,0 +1,401 @@
+{
+  "name": "HR Projects - Automated CV Screening",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "filters": {
+          "q": "subject:(\"data analyst\" OR \"data analysis\")"
+        }
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "4d31011e-3d44-474e-8c2e-09762f8a853c",
+      "name": "Gmail Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "messageId": "={{ $json.id }}",
+        "simple": false,
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "20a6a72d-f9b4-4bbd-8053-5ad662ec860d",
+      "name": "Get a message",
+      "webhookId": "101108ab-17dc-421f-bcc1-c15c9250407c"
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "cv_pdf",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        96
+      ],
+      "id": "292bdde8-0329-4464-b9b9-e7d02070d8eb",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "cv data",
+          "cachedResultUrl": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": ""
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "d"
+          ],
+          "schema": [
+            {
+              "id": "d",
+              "displayName": "d",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1920,
+        0
+      ],
+      "id": "052c2c10-b560-4758-83de-73ed98009f0d",
+      "name": "Append row in sheet"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n\nconst normalizeDigits = (str) =>\n  String(str || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));\n\nfunction parseEgyptianID(id) {\n  if (id.length !== 14 || !/^[23]/.test(id)) return null;\n\n  const century = id[0] === '2' ? 1900 : 2000;\n  const year = century + parseInt(id.slice(1, 3), 10);\n  const month = parseInt(id.slice(3, 5), 10);\n  const day = parseInt(id.slice(5, 7), 10);\n\n  if (month < 1 || month > 12 || day < 1 || day > 31) return null;\n\n  const birthDate = new Date(year, month - 1, day);\n  if (\n    birthDate.getFullYear() !== year ||\n    birthDate.getMonth() !== month - 1 ||\n    birthDate.getDate() !== day\n  ) {\n    return null;\n  }\n\n  const today = new Date();\n  let age = today.getFullYear() - year;\n  const monthDiff = today.getMonth() - (month - 1);\n  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < day)) {\n    age--;\n  }\n\n  if (age < 10 || age > 100) return null;\n\n  return {\n    validId: id,\n    birthDateStr: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,\n    age\n  };\n}\n\nfor (const item of $input.all()) {\n  let raw = item.json.text || item.json.output || item.json.response?.text || item.json;\n  if (typeof raw === 'string') {\n    raw = raw.replace(/```json|```/gi, '').trim();\n    try {\n      raw = JSON.parse(raw);\n    } catch (e) {\n      raw = {};\n    }\n  }\n\n  // 1. تنظيف الرقم القومي وحساب السن\n  const rawId = normalizeDigits(raw.national_id_arabic || raw.national_id).replace(/\\D/g, '');\n  const reversedId = rawId.split('').reverse().join('');\n  const parsed = parseEgyptianID(rawId) || parseEgyptianID(reversedId);\n\n  let finalId = rawId || 'غير متوفر';\n  let birthDateStr = 'غير متوفر';\n  let age = 'غير متوفر';\n  let isValidId = false;\n  let idError = '';\n\n  if (parsed) {\n    isValidId = true;\n    finalId = parsed.validId;\n    birthDateStr = parsed.birthDateStr;\n    age = parsed.age;\n  } else if (rawId) {\n    if (rawId.length !== 14) idError = `عدد الأرقام ${rawId.length} بدل 14`;\n    else if (!/^[23]/.test(rawId)) idError = 'لا يبدأ بـ 2 أو 3';\n    else idError = 'تاريخ ميلاد غير صحيح';\n  }\n\n  // 2. فحص استيفاء المستندات\n  const hasCV = Boolean(raw.cv_name || (Array.isArray(raw.skills) && raw.skills.length) || raw.email);\n  const hasID = Boolean(raw.id_name || raw.address || rawId.length >= 10);\n\n  let docStatus = 'مكتمل';\n  if (!hasCV && !hasID) docStatus = 'غير مكتمل - المستندات غير واضحة';\n  else if (!hasID) docStatus = 'غير مكتمل - ناقص البطاقة';\n  else if (!hasCV) docStatus = 'غير مكتمل - ناقص الـ CV';\n  else if (!isValidId) docStatus = `مكتمل - مراجعة الرقم القومي (${idError})`;\n\n  // 3. التقييم والقرار (تقدر تغيّر درجة القبول من 6 لأي رقم تحبه)\n  const score = Number(raw.score) || 0;\n  const consText = Array.isArray(raw.cons) && raw.cons.length ? raw.cons.join(' | ') : 'لا يوجد';\n  const decision = score >= 6 && hasCV && hasID ? 'مقبول مبدئياً' : 'مرفوض';\nconst fromField = $('Get a message').item.json.from;\nconst senderEmail = fromField?.value?.[0]?.address || (String(fromField?.text || fromField || '').match(/[\\w.-]+@[\\w.-]+\\.\\w+/)?.[0]) || '';\n  results.push({\n    json: {\n      cv_name: (raw.cv_name || 'غير متوفر').trim(),\n      id_name: (raw.id_name || 'غير متوفر').trim(),\n     email: (raw.email || senderEmail || 'غير متوفر').trim().toLowerCase(),\n      phone: normalizeDigits(raw.phone || 'غير متوفر').trim(),\n      national_id: finalId,\n      birth_date: birthDateStr,\n      age: age,\n      address: (raw.address || 'غير متوفر').trim(),\n      skills: Array.isArray(raw.skills) && raw.skills.length ? raw.skills.join(', ') : (raw.skills || 'غير متوفر'),\n      doc_status: docStatus,\n      score: score,\n      cons: consText,\n      decision: decision,\n      rejection_email: (raw.rejection_email || '').trim()\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1632,
+        0
+      ],
+      "id": "88ac1948-dfd8-4057-b2e9-ca3b763d8f2a",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n// صورة شفافة 1x1 بكسل لتجنب توقف نود الـ AI لو البطاقة مش مرفقة\nconst emptyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';\n\nfor (const item of $input.all()) {\n  const binaries = item.binary || {};\n  const newBinary = {};\n  let hasCv = false;\n  let hasIdImage = false;\n\n  for (const key of Object.keys(binaries)) {\n    const file = binaries[key];\n    const mime = (file.mimeType || '').toLowerCase();\n\n    if (mime === 'application/pdf' && !hasCv) {\n      newBinary.cv_pdf = file;\n      hasCv = true;\n    } else if (mime.startsWith('image/') && !hasIdImage) {\n      newBinary.id_image = file;\n      hasIdImage = true;\n    }\n  }\n\n  if (!hasIdImage) {\n    newBinary.id_image = {\n      data: emptyPngBase64,\n      mimeType: 'image/png',\n      fileName: 'empty.png'\n    };\n  }\n\n  results.push({\n    json: {\n      ...item.json,\n      has_cv_file: hasCv,\n      has_id_file: hasIdImage\n    },\n    binary: newBinary\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "4abbfaff-3ee5-45d7-bace-9c3ca2ea7ce8",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an expert HR recruiter and technical evaluator. Extract data from the CV text and Egyptian National ID image, evaluate the candidate out of 10 against the target job, and draft a polite, constructive rejection email in plain text.\n\nTarget Job Title: {{ $('Get a message').item.json.subject || 'Data Analyst' }}\nJob Requirements:\nExperience: 4+ years of dedicated experience in Data Analytics or BI Engineering.\nTechnical Mastery: Advanced proficiency in Power BI, DAX, SQL, and Excel.\nSystems Architecture: Proven ability to instantly interpret and manipulate complex ERP data schemas.\nLanguage: Fully bilingual (Arabic/English) with impeccable written English for technical documentation.\nStartup Agility: Demonstrated capacity to manage multiple high-stakes projects simultaneously in a fast-paced environment.\nBonus: Direct experience with Power Automate and employer-level AI workflow integration.\n\nReturn ONLY a valid raw JSON object (no Markdown):\n\n{\n  \"cv_name\": \"Full name from CV or null\",\n  \"email\": \"Email from CV or null\",\n  \"phone\": \"Phone from CV or null\",\n  \"skills\": [\"Skill 1\", \"Skill 2\"],\n  \"id_name\": \"Full Arabic name from ID card or null\",\n  \"left_serial_code\": \"Alphanumeric code at bottom-left or null\",\n  \"national_id_arabic\": \"Exact 14 Arabic digits at bottom-right or null\",\n  \"address\": \"Full Arabic address from ID card or null\",\n  \"score\": 0,\n  \"cons\": [\"Missing skill or weakness 1\", \"Weakness 2\"],\n  \"rejection_email\": \"A polite, professional plain-text rejection email addressed to the candidate explaining clearly and constructively the specific missing requirements/gaps from 'cons' that led to this decision.\"\n}\n\nRules:\n1. Score the candidate strictly from 1 to 10 based on how well their CV matches the Target Job and Requirements.\n2. In `rejection_email`, write in the same language as the CV (English or Arabic), keep a respectful HR tone, mention the specific gaps from `cons` constructively, and sign off as \"Hiring Team\". Use plain text only (no Markdown or HTML).\n3. Transcribe the 14 Arabic digits at the bottom-right into `national_id_arabic` without mixing it with `left_serial_code`.\n4. Set missing fields to null.\n\nCV Text:\n{{ $json.text || 'No CV text' }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "HumanMessagePromptTemplate",
+              "messageType": "imageBinary",
+              "binaryImageDataKey": "id_image",
+              "imageDetail": "high"
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1248,
+        0
+      ],
+      "id": "cc75403d-ed2a-48f0-ab8b-06d2d14acd2a",
+      "name": "Basic LLM Chain"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4o-mini",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        1216,
+        208
+      ],
+      "id": "4e5ca2c1-e235-4446-9ff2-448af85f90d6",
+      "name": "OpenRouter Chat Model1"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1024,
+        0
+      ],
+      "id": "551613e7-3b4f-4223-95dc-98d8bdfe81b9",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "d6863008-3fec-4320-9cee-0c71cd3b549b",
+              "leftValue": "={{ $('Code in JavaScript').item.json.decision }}",
+              "rightValue": "مرفوض",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2144,
+        0
+      ],
+      "id": "49e9a8ec-78cd-4040-b515-b868b879f846",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Code in JavaScript').item.json.email }}",
+        "subject": "=Interview Invitation - {{ $('Get a message').item.json.subject }}",
+        "emailType": "text",
+        "message": "=Dear {{ $('Code in JavaScript').item.json.cv_name }},\n\nThank you for applying. We reviewed your profile and would like to invite you to the next stage of our hiring process. Please reply with your availability for a short interview this week.\n\nBest regards,\nHiring Team",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2368,
+        64
+      ],
+      "id": "31486aba-ea9d-48b7-8317-2f2bf47066ff",
+      "name": "Acceptance",
+      "webhookId": "e117ff86-c274-40c2-8277-391207e6d9f1",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Code in JavaScript').item.json.email }}",
+        "subject": "=Application Update - {{ $('Get a message').item.json.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Code in JavaScript').item.json.rejection_email }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2368,
+        -96
+      ],
+      "id": "9fa0b410-7d06-47ec-bd19-48fa7a57f12e",
+      "name": "Rejection",
+      "webhookId": "e117ff86-c274-40c2-8277-391207e6d9f1",
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a message": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Acceptance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
